@@ -1,4 +1,4 @@
-from typing import TypedDict
+from typing import Any, TypedDict
 
 
 class AgentState(TypedDict):
@@ -11,3 +11,5 @@ class AgentState(TypedDict):
     visual_points: list[str]
     image_urls: list[str]
     status: str
+    # interrupt 节点向外暴露的中断信息（options / action_required 等）
+    interrupt_info: dict[str, Any]

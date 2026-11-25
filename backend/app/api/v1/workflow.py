@@ -5,6 +5,7 @@ from typing import Any
 
 from fastapi import APIRouter, HTTPException, Request
 from langgraph.graph.state import CompiledStateGraph
+from langgraph.types import Command
 from pydantic import BaseModel
 
 router = APIRouter(prefix="/workflow", tags=["workflow"])
@@ -31,12 +32,25 @@ def _config(thread_id: str) -> dict[str, Any]:
     return {"configurable": {"thread_id": thread_id}}
 
 
+def _extract_interrupt_info(snapshot) -> dict | None:
+    """从 state snapshot 的中断任务里取出 interrupt() 的 payload。"""
+    tasks = getattr(snapshot, "tasks", ()) or ()
+    for task in tasks:
+        interrupts = getattr(task, "interrupts", ()) or ()
+        if interrupts:
+            intr = interrupts[0]
+            value = getattr(intr, "value", None)
+            return value if isinstance(value, dict) else {"value": value}
+    return None
+
+
 @router.post("/start")
 async def start(req: StartRequest, request: Request) -> dict:
     graph = _get_graph(request)
-    thread_id = uuid.uuid4().hex
+    thread_id = str(uuid.uuid4())
     config = _config(thread_id)
 
+    # 运行直到第一个 interrupt()（human_selection 节点内部）
     await graph.ainvoke(
         {
             "topic_direction": req.topic_direction,
@@ -47,11 +61,19 @@ async def start(req: StartRequest, request: Request) -> dict:
     )
 
     snapshot = await graph.aget_state(config)
+    topics = snapshot.values.get("generated_topics", [])
+    interrupt_info = _extract_interrupt_info(snapshot) or {
+        "message": "请从以下选题中选择一个",
+        "options": topics,
+        "action_required": "select_topic",
+    }
+
     return {
         "thread_id": thread_id,
-        "next": list(snapshot.next),
-        "status": snapshot.values.get("status"),
-        "generated_topics": snapshot.values.get("generated_topics", []),
+        "status": snapshot.values.get("status", "topics_generated"),
+        "generated_topics": topics,
+        "message": "工作流已启动，请选择一个选题继续",
+        "interrupt_info": interrupt_info,
     }
 
 
@@ -62,6 +84,7 @@ async def get_state(thread_id: str, request: Request) -> dict:
     return {
         "values": snapshot.values,
         "next": list(snapshot.next),
+        "interrupt_info": _extract_interrupt_info(snapshot),
     }
 
 
@@ -70,27 +93,67 @@ async def resume(thread_id: str, req: ResumeRequest, request: Request) -> dict:
     graph = _get_graph(request)
     config = _config(thread_id)
 
-    if req.action == "select_topic":
-        await graph.aupdate_state(config, {"selected_topic": req.data})
-    elif req.action == "approve":
-        await graph.aupdate_state(config, {"review_feedback": "APPROVE"})
-    elif req.action == "reject":
-        if not req.data:
-            raise HTTPException(status_code=400, detail="reject 需要提供修改意见 data")
-        await graph.aupdate_state(config, {"review_feedback": req.data})
-    else:
-        raise HTTPException(
-            status_code=400,
-            detail="action 仅支持 select_topic / approve / reject",
-        )
+    snapshot = await graph.aget_state(config)
+    interrupt_info = _extract_interrupt_info(snapshot)
+    if not interrupt_info:
+        raise HTTPException(status_code=400, detail="当前没有等待处理的中断")
 
-    # 恢复执行，直到下一个中断点或结束
-    async for _ in graph.astream(None, config=config):
+    action_required = interrupt_info.get("action_required")
+    resume_value: Any
+
+    if action_required == "select_topic":
+        if req.action != "select_topic":
+            raise HTTPException(status_code=400, detail="当前中断要求 action=select_topic")
+        if not req.data:
+            raise HTTPException(status_code=400, detail="select_topic 需要提供 data（选题）")
+        resume_value = req.data  # human_selection 节点的 interrupt() 会收到这个值
+
+    elif action_required == "review":
+        if req.action == "approve":
+            resume_value = {"status": "approve"}
+        elif req.action == "reject":
+            if not req.data:
+                raise HTTPException(status_code=400, detail="reject 需要提供修改意见 data")
+            resume_value = {"status": "reject", "feedback": req.data}
+        else:
+            raise HTTPException(status_code=400, detail="当前中断要求 action=approve 或 reject")
+
+    else:
+        raise HTTPException(status_code=400, detail=f"未知中断 action_required={action_required}")
+
+    # 用 Command(resume=...) 把用户决策回灌给 interrupt()
+    async for _ in graph.astream(Command(resume=resume_value), config=config):
         pass
 
     snapshot = await graph.aget_state(config)
+    next_interrupt = _extract_interrupt_info(snapshot)
+    status = snapshot.values.get("status", "")
+    next_nodes = list(snapshot.next)
+    is_completed = status == "completed" or not next_nodes
+
     return {
-        "values": snapshot.values,
-        "next": list(snapshot.next),
-        "status": snapshot.values.get("status"),
+        "thread_id": thread_id,
+        "status": status,
+        "message": _status_message(status),
+        "next_nodes": next_nodes,
+        "is_completed": is_completed,
+        "result": {
+            "article_content": snapshot.values.get("article_content", ""),
+            "visual_points": snapshot.values.get("visual_points", []),
+            "image_urls": snapshot.values.get("image_urls", []),
+        } if is_completed else None,
+        "interrupt_info": next_interrupt,
     }
+
+
+def _status_message(status: str) -> str:
+    """根据当前状态返回提示语。"""
+    return {
+        "topics_generated": "选题已生成，请选择",
+        "topic_selected": "选题已确认，正在生成文章",
+        "draft_generated": "文章草稿已生成，请审核",
+        "review_approved": "审核通过，正在生成图片",
+        "review_rejected": "已驳回，正在重新生成文章",
+        "visuals_extracted": "视觉要点已提炼，正在生成图片",
+        "completed": "工作流已完成",
+    }.get(status, "")

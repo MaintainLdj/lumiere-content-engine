@@ -45,7 +45,6 @@ def build_workflow(checkpointer) -> CompiledStateGraph:
     graph.add_edge("extract_visuals", "generate_images")
     graph.add_edge("generate_images", END)
 
-    return graph.compile(
-        checkpointer=checkpointer,
-        interrupt_before=["human_selection", "human_review"],
-    )
+    # 不再使用 interrupt_before 列表式；
+    # 中断改由 human 节点内部调用 interrupt() 实现（LangGraph 1.0 函数式中断）
+    return graph.compile(checkpointer=checkpointer)
