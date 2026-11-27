@@ -1,0 +1,90 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  html,
+  body,
+  #root {
+    height: 100%;
+    margin: 0;
+  }
+  body {
+    background-color: #fff8f5;
+    color: #3d3d3d;
+    font-family: -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif;
+    -webkit-font-smoothing: antialiased;
+  }
+}
+
+@layer components {
+  .btn-primary {
+    @apply px-4 py-2 bg-brand-primary text-white rounded-btn font-medium
+           hover:bg-brand-primary/90 active:bg-brand-primary/80
+           disabled:opacity-50 disabled:cursor-not-allowed
+           transition-colors shadow-soft;
+  }
+  .btn-secondary {
+    @apply px-4 py-2 bg-white text-brand-text border border-brand-border rounded-btn
+           hover:bg-brand-bg active:bg-gray-50
+           disabled:opacity-50 disabled:cursor-not-allowed
+           transition-colors;
+  }
+  .btn-ghost {
+    @apply px-3 py-1.5 text-brand-text-muted hover:text-brand-primary hover:bg-brand-primary-light
+           rounded-btn transition-colors text-sm;
+  }
+  .card {
+    @apply bg-white rounded-card shadow-card border border-brand-border;
+  }
+}
+
+/* react-markdown 渲染样式 */
+.prose-lumiere h1 {
+  @apply text-xl font-semibold text-brand-text mb-4;
+}
+.prose-lumiere h2 {
+  @apply text-lg font-semibold text-brand-text mt-6 mb-3;
+}
+.prose-lumiere h3 {
+  @apply text-base font-semibold text-brand-text mt-4 mb-2;
+}
+.prose-lumiere p {
+  @apply text-sm text-brand-text leading-relaxed my-3;
+}
+.prose-lumiere ul {
+  @apply list-disc list-inside text-sm text-brand-text my-3 space-y-1;
+}
+.prose-lumiere ol {
+  @apply list-decimal list-inside text-sm text-brand-text my-3 space-y-1;
+}
+.prose-lumiere strong {
+  @apply font-semibold text-brand-text;
+}
+.prose-lumiere blockquote {
+  @apply border-l-4 border-brand-primary pl-4 text-brand-text-muted italic my-4;
+}
+.prose-lumiere code {
+  @apply bg-gray-100 text-brand-text px-1.5 py-0.5 rounded text-xs font-mono;
+}
+
+/* 自定义滚动条 */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  background: #f0e6e8;
+  border-radius: 3px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: #ff6b8a;
+}
+
+/* react-photo-view 覆盖 */
+.PhotoView__Photo {
+  border-radius: 12px;
+}

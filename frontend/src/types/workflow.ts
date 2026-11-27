@@ -1,0 +1,156 @@
+/**
+ * 后端接口契约的类型定义。
+ * 对照 backend/app/api/v1/workflow.py 和 backend/app/graph/state.py。
+ */
+
+/** 后端 AgentState 的关键字段（前端用到的部分） */
+export interface AgentState {
+  topic_direction: string;
+  target_audience: string;
+  generated_topics: string[];
+  selected_topic: string;
+  article_content: string;
+  review_feedback: string;
+  visual_points: string[];
+  image_urls: string[];
+  status: string;
+  // state 里也有 interrupt_info 字段，但那是节点 return 的空对象，
+  // 真正的中断信息在顶层 interrupt_info，前端忽略 values.interrupt_info
+}
+
+/** 中断信息（discriminated union，对应 human.py 两种 interrupt payload） */
+export type InterruptInfo =
+  | {
+      action_required: "select_topic";
+      message: string;
+      options: string[];
+    }
+  | {
+      action_required: "review";
+      message: string;
+      draft: string;
+      options: ["approve", "reject"];
+    }
+  | null;
+
+/** POST /workflow/start 响应 */
+export interface StartResponse {
+  thread_id: string;
+  status: string;
+  generated_topics: string[];
+  message: string;
+  interrupt_info: InterruptInfo;
+}
+
+/** GET /workflow/state/{thread_id} 响应 */
+export interface StateResponse {
+  values: AgentState;
+  next: string[];
+  interrupt_info: InterruptInfo;
+}
+
+/** POST /workflow/resume 请求的 action 类型 */
+export type ResumeAction = "select_topic" | "approve" | "reject";
+
+/** POST /workflow/resume 请求 */
+export interface ResumeRequest {
+  action: ResumeAction;
+  data?: string;
+}
+
+/** 完成时的结果对象 */
+export interface WorkflowResult {
+  article_content: string;
+  visual_points: string[];
+  image_urls: string[];
+}
+
+/** POST /workflow/resume 响应 */
+export interface ResumeResponse {
+  thread_id: string;
+  status: string;
+  message: string;
+  next_nodes: string[];
+  is_completed: boolean;
+  result: WorkflowResult | null;
+  interrupt_info: InterruptInfo;
+}
+
+/** localStorage 持久化的任务摘要 */
+export interface StoredTask {
+  thread_id: string;
+  topic_direction: string;
+  status: string;
+  created_at: number;
+  review_count: number;
+}
+
+/** 前端任务分组 */
+export type TaskGroupKey =
+  | "pending_topic" // 待选题
+  | "pending_review" // 待审稿
+  | "in_progress" // 进行中
+  | "completed" // 已完成
+  | "invalid"; // 失效
+
+/** 状态 → 前端分组映射 */
+export const STATUS_TO_GROUP: Record<string, TaskGroupKey> = {
+  topics_generated: "pending_topic",
+  topic_selected: "in_progress",
+  draft_generated: "pending_review",
+  review_approved: "in_progress",
+  review_rejected: "in_progress",
+  visuals_extracted: "in_progress",
+  completed: "completed",
+};
+
+/** 分组显示配置 */
+export const GROUP_LABELS: Record<
+  TaskGroupKey,
+  { label: string; color: string; dot: string }
+> = {
+  pending_topic: {
+    label: "待选题",
+    color: "text-brand-pending",
+    dot: "bg-brand-pending",
+  },
+  pending_review: {
+    label: "待审稿",
+    color: "text-brand-warning",
+    dot: "bg-brand-warning",
+  },
+  in_progress: {
+    label: "进行中",
+    color: "text-brand-text-muted",
+    dot: "bg-brand-text-muted",
+  },
+  completed: {
+    label: "已完成",
+    color: "text-brand-success",
+    dot: "bg-brand-success",
+  },
+  invalid: {
+    label: "已失效",
+    color: "text-brand-text-muted",
+    dot: "bg-gray-300",
+  },
+};
+
+/** 状态 → 中文提示 */
+export const STATUS_LABELS: Record<string, string> = {
+  topics_generated: "待选题",
+  topic_selected: "写作中",
+  draft_generated: "待审稿",
+  review_approved: "生成图片中",
+  review_rejected: "重新写作中",
+  visuals_extracted: "提炼视觉要点中",
+  completed: "已完成",
+};
+
+/** target_audience 选项 */
+export const AUDIENCE_OPTIONS = [
+  { value: "skincare", label: "护肤" },
+  { value: "makeup", label: "彩妆" },
+  { value: "haircare", label: "护发" },
+  { value: "bodycare", label: "身体护理" },
+];
