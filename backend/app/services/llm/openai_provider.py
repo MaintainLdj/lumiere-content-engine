@@ -15,6 +15,7 @@ from typing import Any
 from langchain_openai import ChatOpenAI
 
 from app.core.config import settings
+from app.core.errors import translate_openai_error
 from app.services.llm.prompts import (
     extract_visuals_prompt,
     plan_topics_prompt,
@@ -41,7 +42,7 @@ def _extract_json_array(text: str) -> list[str]:
     m = re.search(r"```(?:json)?\s*(\[.*?\])\s*```", text, re.DOTALL)
     if m:
         text = m.group(1)
-    # 直接找第一个 [...] 
+    # 直接找第一个 [...]
     m = re.search(r"\[\s*\".*?\]\s*", text, re.DOTALL)
     if m:
         text = m.group(0)
@@ -63,17 +64,26 @@ class OpenAICompatibleProvider:
         self, topic_direction: str, target_audience: str
     ) -> list[str]:
         messages = plan_topics_prompt(topic_direction, target_audience)
-        resp = await self._chat.ainvoke(messages)
+        try:
+            resp = await self._chat.ainvoke(messages)
+        except Exception as exc:
+            raise translate_openai_error(exc, "生成选题") from exc
         return _extract_json_array(resp.content)
 
     async def write_draft(
         self, selected_topic: str, review_feedback: str = ""
     ) -> str:
         messages = write_draft_prompt(selected_topic, review_feedback)
-        resp = await self._chat.ainvoke(messages)
+        try:
+            resp = await self._chat.ainvoke(messages)
+        except Exception as exc:
+            raise translate_openai_error(exc, "撰写文章") from exc
         return resp.content
 
     async def extract_visuals(self, article_content: str) -> list[str]:
         messages = extract_visuals_prompt(article_content)
-        resp = await self._chat.ainvoke(messages)
+        try:
+            resp = await self._chat.ainvoke(messages)
+        except Exception as exc:
+            raise translate_openai_error(exc, "提炼视觉要点") from exc
         return _extract_json_array(resp.content)

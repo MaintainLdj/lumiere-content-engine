@@ -13,6 +13,7 @@ import asyncio
 from openai import AsyncOpenAI
 
 from app.core.config import settings
+from app.core.errors import translate_openai_error
 from app.services.image.prompts import to_image_prompts
 
 
@@ -35,16 +36,19 @@ class ArkImageProvider:
         image_prompt = to_image_prompt(
             prompt) if not prompt.startswith("小红书竖图") else prompt
 
-        resp = await self._client.images.generate(
-            model=settings.IMAGE_MODEL,
-            prompt=image_prompt,
-            size=settings.IMAGE_SIZE,
-            response_format="url",
-            extra_body={
-                "output_format": settings.IMAGE_OUTPUT_FORMAT,
-                "watermark": settings.IMAGE_WATERMARK,
-            },
-        )
+        try:
+            resp = await self._client.images.generate(
+                model=settings.IMAGE_MODEL,
+                prompt=image_prompt,
+                size=settings.IMAGE_SIZE,
+                response_format="url",
+                extra_body={
+                    "output_format": settings.IMAGE_OUTPUT_FORMAT,
+                    "watermark": settings.IMAGE_WATERMARK,
+                },
+            )
+        except Exception as exc:
+            raise translate_openai_error(exc, "生成图片") from exc
         return resp.data[0].url
 
     async def generate_images(self, prompts: list[str]) -> list[str]:
@@ -60,14 +64,17 @@ class ArkImageProvider:
 
     async def _generate_raw(self, image_prompt: str) -> str:
         """内部方法：直接用已包装好的 prompt 调 API。"""
-        resp = await self._client.images.generate(
-            model=settings.IMAGE_MODEL,
-            prompt=image_prompt,
-            size=settings.IMAGE_SIZE,
-            response_format="url",
-            extra_body={
-                "output_format": settings.IMAGE_OUTPUT_FORMAT,
-                "watermark": settings.IMAGE_WATERMARK,
-            },
-        )
+        try:
+            resp = await self._client.images.generate(
+                model=settings.IMAGE_MODEL,
+                prompt=image_prompt,
+                size=settings.IMAGE_SIZE,
+                response_format="url",
+                extra_body={
+                    "output_format": settings.IMAGE_OUTPUT_FORMAT,
+                    "watermark": settings.IMAGE_WATERMARK,
+                },
+            )
+        except Exception as exc:
+            raise translate_openai_error(exc, "生成图片") from exc
         return resp.data[0].url

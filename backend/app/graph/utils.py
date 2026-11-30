@@ -10,6 +10,7 @@ from __future__ import annotations
 import os
 from typing import Union
 
+import psycopg
 from langgraph.checkpoint.base import BaseCheckpointSaver
 from langgraph.checkpoint.memory import MemorySaver
 from langgraph.checkpoint.postgres.aio import AsyncPostgresSaver
@@ -37,7 +38,8 @@ def _build_conninfo() -> str:
 async def setup_checkpointer() -> BaseCheckpointSaver:
     """初始化（单例）并返回 Checkpointer。
 
-    - PostgreSQL 模式：创建连接池 -> AsyncPostgresSaver -> setup() 自动建表
+    - PostgreSQL 模式：独立 autocommit 连接执行 setup() 建表，
+      连接池承载正常读写（AsyncPostgresSaver + AsyncConnectionPool）
     - Mock 模式：MemorySaver，仅内存，进程重启状态丢失
     """
     global _checkpointer, _connection_pool
@@ -47,16 +49,29 @@ async def setup_checkpointer() -> BaseCheckpointSaver:
 
     if USE_MOCK_CHECKPOINTER:
         _checkpointer = MemorySaver()
+        print("📝 使用 MemorySaver (内存模式) - 数据不会持久化")
         return _checkpointer
 
+    conninfo = _build_conninfo()
+    print(f"📦 连接 PostgreSQL: {conninfo.split('@')[-1]}")
+
+    # 1) 用独立 autocommit 连接执行 setup()（建表建索引）
+    #    CREATE INDEX CONCURRENTLY 不能在事务块中运行，独立 autocommit 连接最稳妥
+    async with await psycopg.AsyncConnection.connect(conninfo, autocommit=True) as setup_conn:
+        await AsyncPostgresSaver(setup_conn).setup()
+        print("✅ Checkpointer 表结构已创建/验证")
+
+    # 2) 连接池只承载正常读写，参数显式可控
     _connection_pool = AsyncConnectionPool(
-        conninfo=_build_conninfo(),
+        conninfo=conninfo,
+        min_size=1,
+        max_size=10,
         open=False,
         kwargs={"autocommit": True},
     )
     await _connection_pool.open()
     _checkpointer = AsyncPostgresSaver(_connection_pool)
-    await _checkpointer.setup()  # 首次运行自动创建 checkpoints 等表
+    print("✅ PostgreSQL Checkpointer 初始化成功 - 数据将持久化到数据库")
     return _checkpointer
 
 

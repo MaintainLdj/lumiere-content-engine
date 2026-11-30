@@ -8,6 +8,8 @@ from langgraph.graph.state import CompiledStateGraph
 from langgraph.types import Command
 from pydantic import BaseModel
 
+from app.core.errors import WorkflowServiceError
+
 router = APIRouter(prefix="/workflow", tags=["workflow"])
 
 
@@ -51,14 +53,19 @@ async def start(req: StartRequest, request: Request) -> dict:
     config = _config(thread_id)
 
     # 运行直到第一个 interrupt()（human_selection 节点内部）
-    await graph.ainvoke(
-        {
-            "topic_direction": req.topic_direction,
-            "target_audience": req.target_audience,
-            "review_feedback": "",
-        },
-        config=config,
-    )
+    try:
+        await graph.ainvoke(
+            {
+                "topic_direction": req.topic_direction,
+                "target_audience": req.target_audience,
+                "review_feedback": "",
+            },
+            config=config,
+        )
+    except WorkflowServiceError as exc:
+        raise HTTPException(status_code=502, detail=f"工作流执行失败：{exc.message}")
+    except ValueError as exc:  # 工厂层配置缺失（没配 API Key 等）
+        raise HTTPException(status_code=500, detail=str(exc))
 
     snapshot = await graph.aget_state(config)
     topics = snapshot.values.get("generated_topics", [])
@@ -103,9 +110,11 @@ async def resume(thread_id: str, req: ResumeRequest, request: Request) -> dict:
 
     if action_required == "select_topic":
         if req.action != "select_topic":
-            raise HTTPException(status_code=400, detail="当前中断要求 action=select_topic")
+            raise HTTPException(
+                status_code=400, detail="当前中断要求 action=select_topic")
         if not req.data:
-            raise HTTPException(status_code=400, detail="select_topic 需要提供 data（选题）")
+            raise HTTPException(
+                status_code=400, detail="select_topic 需要提供 data（选题）")
         resume_value = req.data  # human_selection 节点的 interrupt() 会收到这个值
 
     elif action_required == "review":
@@ -113,17 +122,25 @@ async def resume(thread_id: str, req: ResumeRequest, request: Request) -> dict:
             resume_value = {"status": "approve"}
         elif req.action == "reject":
             if not req.data:
-                raise HTTPException(status_code=400, detail="reject 需要提供修改意见 data")
+                raise HTTPException(
+                    status_code=400, detail="reject 需要提供修改意见 data")
             resume_value = {"status": "reject", "feedback": req.data}
         else:
-            raise HTTPException(status_code=400, detail="当前中断要求 action=approve 或 reject")
+            raise HTTPException(
+                status_code=400, detail="当前中断要求 action=approve 或 reject")
 
     else:
-        raise HTTPException(status_code=400, detail=f"未知中断 action_required={action_required}")
+        raise HTTPException(
+            status_code=400, detail=f"未知中断 action_required={action_required}")
 
     # 用 Command(resume=...) 把用户决策回灌给 interrupt()
-    async for _ in graph.astream(Command(resume=resume_value), config=config):
-        pass
+    try:
+        async for _ in graph.astream(Command(resume=resume_value), config=config):
+            pass
+    except WorkflowServiceError as exc:
+        raise HTTPException(status_code=502, detail=f"工作流执行失败：{exc.message}")
+    except ValueError as exc:  # 工厂层配置缺失（没配 API Key 等）
+        raise HTTPException(status_code=500, detail=str(exc))
 
     snapshot = await graph.aget_state(config)
     next_interrupt = _extract_interrupt_info(snapshot)
