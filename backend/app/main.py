@@ -7,7 +7,7 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from app.api.v1.workflow import router as workflow_router
 from app.core.db import engine
-from app.graph.utils import setup_checkpointer
+from app.graph.utils import setup_checkpointer, shutdown_checkpointer
 from app.graph.workflow import build_workflow
 
 
@@ -19,6 +19,8 @@ async def lifespan(app: FastAPI):
     try:
         yield
     finally:
+        # 关闭 PostgreSQL 连接池（Mock 模式下无池，安全跳过）
+        await shutdown_checkpointer()
         await engine.dispose()
 
 
