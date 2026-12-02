@@ -95,6 +95,53 @@ async def get_state(thread_id: str, request: Request) -> dict:
     }
 
 
+@router.get("/list")
+async def list_tasks(request: Request, limit: int = 50) -> dict:
+    """历史任务列表：从 Checkpointer 遍历快照，按 thread_id 去重取最新。
+
+    数据源是数据库里的全部快照，换浏览器/清缓存都不丢。
+    """
+    graph = _get_graph(request)
+    checkpointer = getattr(graph, "checkpointer", None)
+    if checkpointer is None:
+        raise HTTPException(status_code=500, detail="graph 未配置 checkpointer")
+
+    # alist 按时间倒序遍历（跨线程）；每个任务可能有多个快照，扫描量给足冗余
+    latest: dict[str, dict] = {}
+    async for cp in checkpointer.alist(None, limit=limit * 20):
+        tid = cp.config["configurable"]["thread_id"]
+        if tid in latest:
+            continue
+        checkpoint = cp.checkpoint or {}
+        values = checkpoint.get("channel_values") or {}
+        status = values.get("status") or ""
+        latest[tid] = {
+            "thread_id": tid,
+            "topic_direction": values.get("topic_direction") or "",
+            "status": status,
+            "is_completed": status == "completed",
+            "updated_at": checkpoint.get("ts") or "",
+        }
+        if len(latest) >= limit:
+            break
+
+    tasks = sorted(latest.values(),
+                   key=lambda t: t["updated_at"], reverse=True)
+    return {"tasks": tasks}
+
+
+@router.delete("/{thread_id}")
+async def delete_task(thread_id: str, request: Request) -> dict:
+    """删除任务：清除该 thread_id 的全部持久化状态。"""
+    graph = _get_graph(request)
+    checkpointer = getattr(graph, "checkpointer", None)
+    if checkpointer is None:
+        raise HTTPException(status_code=500, detail="graph 未配置 checkpointer")
+
+    await checkpointer.adelete_thread(thread_id)
+    return {"thread_id": thread_id, "deleted": True}
+
+
 @router.post("/resume/{thread_id}")
 async def resume(thread_id: str, req: ResumeRequest, request: Request) -> dict:
     graph = _get_graph(request)

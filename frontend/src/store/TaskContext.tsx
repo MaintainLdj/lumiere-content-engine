@@ -3,8 +3,8 @@ import type { StoredTask } from "../types/workflow";
 
 /**
  * TaskContext 维护「任务列表」和「当前选中任务」。
- * 任务列表用 localStorage 持久化 thread_id + 摘要，
- * 后端重启后 state 丢失，启动时拉 /state 失败的任务会被自动清理。
+ * 任务列表从后端 /workflow/list 拉取（数据库持久化，换浏览器不丢），
+ * localStorage 仅保存「当前选中的 thread_id」。
  */
 
 export interface TaskContextValue {
@@ -16,9 +16,9 @@ export interface TaskContextValue {
   addTask: (task: StoredTask) => void;
   /** 更新任务摘要（状态、审稿次数等） */
   updateTask: (threadId: string, patch: Partial<StoredTask>) => void;
-  /** 删除任务 */
-  removeTask: (threadId: string) => void;
-  /** 用一组任务替换整个列表（启动恢复用） */
+  /** 删除任务（同时清除后端持久化状态） */
+  removeTask: (threadId: string) => Promise<void>;
+  /** 用一组任务替换整个列表 */
   setTasks: (tasks: StoredTask[]) => void;
 }
 

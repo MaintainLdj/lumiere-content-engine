@@ -1,110 +1,132 @@
 import { useCallback, useEffect, useState } from "react";
-import type { StoredTask } from "../types/workflow";
+import type { StoredTask, TaskSummary } from "../types/workflow";
 import { workflowApi } from "../api/client";
 
-const STORAGE_KEY = "lumiere_tasks";
+const CURRENT_KEY = "lumiere_current_task";
 
-/** 从 localStorage 读任务列表 */
-function loadTasks(): StoredTask[] {
+/** 从 localStorage 读上次选中的任务 */
+function loadCurrentId(): string | null {
   try {
-    const raw = localStorage.getItem(STORAGE_KEY);
-    if (!raw) return [];
-    const parsed = JSON.parse(raw);
-    if (!Array.isArray(parsed)) return [];
-    return parsed as StoredTask[];
+    return localStorage.getItem(CURRENT_KEY);
   } catch {
-    return [];
+    return null;
   }
 }
 
-/** 写入 localStorage */
-function saveTasks(tasks: StoredTask[]): void {
+/** 保存当前选中任务到 localStorage */
+function saveCurrentId(id: string | null): void {
   try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(tasks));
+    if (id) {
+      localStorage.setItem(CURRENT_KEY, id);
+    } else {
+      localStorage.removeItem(CURRENT_KEY);
+    }
   } catch {
-    // 容量满或隐私模式，忽略
+    // 隐私模式等场景，忽略
   }
+}
+
+/** 把后端返回的任务摘要转成本地 StoredTask 结构 */
+function toStoredTask(t: TaskSummary): StoredTask {
+  return {
+    thread_id: t.thread_id,
+    topic_direction: t.topic_direction,
+    status: t.status,
+    created_at: Date.parse(t.updated_at) || Date.now(),
+    review_count: 0,
+  };
 }
 
 /**
- * 任务列表持久化 hook。
- * 启动时：从 localStorage 读出 thread_id 列表，
- *         并发拉 /state 拉最新状态——拉失败的任务自动清理（K5 决策）。
+ * 任务列表 hook（数据库版）。
+ *
+ * 启动时调 GET /workflow/list 从后端拉全部历史任务（含状态摘要），
+ * 换浏览器/清缓存列表不丢；localStorage 仅保存「当前选中的 thread_id」。
+ * 点击历史任务 → selectTask → MainWorkspace 调 /state 恢复详情，
+ * 有中断点的任务可继续 resume。
  */
 export function useTaskList() {
-  const [tasks, setTasksState] = useState<StoredTask[]>(() => loadTasks());
-  const [currentTaskId, setCurrentTaskId] = useState<string | null>(null);
+  const [tasks, setTasksState] = useState<StoredTask[]>([]);
+  const [currentTaskId, setCurrentTaskIdState] = useState<string | null>(() =>
+    loadCurrentId()
+  );
   const [hydrated, setHydrated] = useState(false);
 
-  // 启动时拉取每个任务的最新状态（并发上限 5）
-  useEffect(() => {
-    const initial = loadTasks();
-    if (initial.length === 0) {
-      setHydrated(true);
-      return;
-    }
+  // 选中任务并记录到 localStorage
+  const setCurrentTaskId = useCallback((id: string | null) => {
+    setCurrentTaskIdState(id);
+    saveCurrentId(id);
+  }, []);
 
+  // 启动时从数据库拉历史任务列表
+  useEffect(() => {
     let cancelled = false;
-    const CONCURRENCY = 5;
 
     async function hydrate() {
-      const valid: StoredTask[] = [];
-      // 分批并发
-      for (let i = 0; i < initial.length; i += CONCURRENCY) {
+      try {
+        const resp = await workflowApi.listTasks();
         if (cancelled) return;
-        const batch = initial.slice(i, i + CONCURRENCY);
-        const results = await Promise.allSettled(
-          batch.map(async (t) => {
-            const state = await workflowApi.getState(t.thread_id);
-            return {
-              ...t,
-              status: state.values?.status || t.status,
-              topic_direction: state.values?.topic_direction || t.topic_direction,
-            } as StoredTask;
-          })
-        );
-        results.forEach((r, idx) => {
-          if (r.status === "fulfilled") {
-            valid.push(r.value);
-          }
-          // rejected 的任务（后端重启/state 丢失）自动丢弃——K5 自动清理
-        });
+        const list = resp.tasks.map(toStoredTask);
+        setTasksState(list);
+
+        // 恢复上次选中的任务；不在列表里则选第一个
+        const savedId = loadCurrentId();
+        if (savedId && list.some((t) => t.thread_id === savedId)) {
+          setCurrentTaskId(savedId);
+        } else {
+          setCurrentTaskId(list[0]?.thread_id ?? null);
+        }
+      } catch {
+        // 后端不可达时保持空列表，页面仍可新建任务
+        if (!cancelled) setTasksState([]);
+      } finally {
+        if (!cancelled) setHydrated(true);
       }
-      if (cancelled) return;
-      setTasksState(valid);
-      saveTasks(valid);
-      // 如果有任务，默认选第一个待处理的
-      const firstPending =
-        valid.find((t) => t.status === "topics_generated" || t.status === "draft_generated") ||
-        valid[0];
-      if (firstPending) setCurrentTaskId(firstPending.thread_id);
-      setHydrated(true);
     }
 
     hydrate();
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [setCurrentTaskId]);
 
-  // tasks 变化时持久化
-  useEffect(() => {
-    if (hydrated) saveTasks(tasks);
-  }, [tasks, hydrated]);
+  const selectTask = useCallback(
+    (id: string | null) => setCurrentTaskId(id),
+    [setCurrentTaskId]
+  );
 
-  const selectTask = useCallback((id: string | null) => setCurrentTaskId(id), []);
   const addTask = useCallback((task: StoredTask) => {
-    setTasksState((prev) => [task, ...prev]);
+    // 新任务插入到最前（去重，避免 hydrate 后重复）
+    setTasksState((prev) => [
+      task,
+      ...prev.filter((t) => t.thread_id !== task.thread_id),
+    ]);
   }, []);
-  const updateTask = useCallback((threadId: string, patch: Partial<StoredTask>) => {
-    setTasksState((prev) =>
-      prev.map((t) => (t.thread_id === threadId ? { ...t, ...patch } : t))
-    );
-  }, []);
-  const removeTask = useCallback((threadId: string) => {
-    setTasksState((prev) => prev.filter((t) => t.thread_id !== threadId));
-    setCurrentTaskId((cur) => (cur === threadId ? null : cur));
-  }, []);
+
+  const updateTask = useCallback(
+    (threadId: string, patch: Partial<StoredTask>) => {
+      setTasksState((prev) =>
+        prev.map((t) => (t.thread_id === threadId ? { ...t, ...patch } : t))
+      );
+    },
+    []
+  );
+
+  const removeTask = useCallback(
+    async (threadId: string) => {
+      setTasksState((prev) => prev.filter((t) => t.thread_id !== threadId));
+      setCurrentTaskIdState((cur) => (cur === threadId ? null : cur));
+      if (threadId === loadCurrentId()) saveCurrentId(null);
+      // 清除后端持久化状态；失败不阻断本地清理（下次拉列表会修正）
+      try {
+        await workflowApi.deleteTask(threadId);
+      } catch {
+        // 忽略
+      }
+    },
+    []
+  );
+
   const setTasks = useCallback((next: StoredTask[]) => setTasksState(next), []);
 
   return {

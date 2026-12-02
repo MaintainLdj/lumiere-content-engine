@@ -21,16 +21,16 @@ export interface AgentState {
 /** 中断信息（discriminated union，对应 human.py 两种 interrupt payload） */
 export type InterruptInfo =
   | {
-      action_required: "select_topic";
-      message: string;
-      options: string[];
-    }
+    action_required: "select_topic";
+    message: string;
+    options: string[];
+  }
   | {
-      action_required: "review";
-      message: string;
-      draft: string;
-      options: ["approve", "reject"];
-    }
+    action_required: "review";
+    message: string;
+    draft: string;
+    options: ["approve", "reject"];
+  }
   | null;
 
 /** POST /workflow/start 响应 */
@@ -76,13 +76,33 @@ export interface ResumeResponse {
   interrupt_info: InterruptInfo;
 }
 
-/** localStorage 持久化的任务摘要 */
+/** localStorage 持久化的任务摘要（现仅存当前选中 thread_id） */
 export interface StoredTask {
   thread_id: string;
   topic_direction: string;
   status: string;
   created_at: number;
   review_count: number;
+}
+
+/** GET /workflow/list 响应中的任务摘要（后端数据库返回） */
+export interface TaskSummary {
+  thread_id: string;
+  topic_direction: string;
+  status: string;
+  is_completed: boolean;
+  updated_at: string;
+}
+
+/** GET /workflow/list 响应 */
+export interface TaskListResponse {
+  tasks: TaskSummary[];
+}
+
+/** DELETE /workflow/{thread_id} 响应 */
+export interface DeleteTaskResponse {
+  thread_id: string;
+  deleted: boolean;
 }
 
 /** 前端任务分组 */

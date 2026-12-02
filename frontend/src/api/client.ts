@@ -1,4 +1,11 @@
-import type { ResumeRequest, ResumeResponse, StartResponse, StateResponse } from "../types/workflow";
+import type {
+  DeleteTaskResponse,
+  ResumeRequest,
+  ResumeResponse,
+  StartResponse,
+  StateResponse,
+  TaskListResponse,
+} from "../types/workflow";
 
 const API_BASE = import.meta.env.VITE_API_BASE || "http://localhost:8000";
 
@@ -71,6 +78,20 @@ export const workflowApi = {
     return request<ResumeResponse>(`/api/v1/workflow/resume/${thread_id}`, {
       method: "POST",
       body: JSON.stringify(body),
+    });
+  },
+
+  /** 历史任务列表（后端数据库，按更新时间倒序） */
+  listTasks(limit = 50): Promise<TaskListResponse> {
+    return request<TaskListResponse>(`/api/v1/workflow/list?limit=${limit}`, {
+      method: "GET",
+    });
+  },
+
+  /** 删除任务（清除后端持久化状态） */
+  deleteTask(thread_id: string): Promise<DeleteTaskResponse> {
+    return request<DeleteTaskResponse>(`/api/v1/workflow/${thread_id}`, {
+      method: "DELETE",
     });
   },
 };
