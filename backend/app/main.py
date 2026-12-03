@@ -1,14 +1,18 @@
 from __future__ import annotations
-
+from app.graph.workflow import build_workflow
+from app.graph.utils import setup_checkpointer, shutdown_checkpointer
+from app.core.db import engine
+from app.api.v1.workflow import router as workflow_router
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi import FastAPI
 from contextlib import asynccontextmanager
 
-from fastapi import FastAPI
-from fastapi.middleware.cors import CORSMiddleware
+# LangSmith 追踪：必须在导入其他 app 模块（会间接导入 langchain）之前
+# 用 dotenv 把 .env 注入进程环境变量 —— langsmith SDK 读的是 os.environ，
+# 而 pydantic-settings 只把 .env 填进 Settings 对象、不会写入进程环境
+from dotenv import load_dotenv
 
-from app.api.v1.workflow import router as workflow_router
-from app.core.db import engine
-from app.graph.utils import setup_checkpointer, shutdown_checkpointer
-from app.graph.workflow import build_workflow
+load_dotenv()
 
 
 @asynccontextmanager

@@ -17,4 +17,8 @@ pgvector>=0.3.0          # SQLAlchemy 对接 PostgreSQL pgvector 向量类型
 beautifulsoup4>=4.12.0   # 解析网页 HTML，提取文章正文
 lxml>=5.0.0              # BeautifulSoup 的高性能解析器
 jieba>=0.42.1            # 中文分词（全文检索用）
-httpx>=0.27.0            # HTTP 客户端（爬虫抓取 / rerank API 调用）
+httpx>=0.27.0           # HTTP 客户端（爬虫抓取 / rerank API 调用）
+python-dotenv>=1.0.0    # 把 .env 注入进程环境变量（LangSmith / MCP Server 启动需要）
+
+# ===== MCP 服务 =====
+mcp>=1.4.0,<2           # MCP 官方 SDK（固定 1.x：FastMCP API；2.x 改名 MCPServer 不兼容）

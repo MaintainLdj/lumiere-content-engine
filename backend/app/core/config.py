@@ -52,6 +52,12 @@ class Settings(BaseSettings):
     # 所以默认 False 跳过验证；更换安全网络环境后建议改回 True
     RAG_SSL_VERIFY: bool = False
 
+    # ===== MCP 服务端口 =====
+    # 三个 MCP Server（backend/mcp_servers/ 目录）启动时监听的端口
+    MCP_IMAGE_PORT: int = 8001
+    MCP_LLM_PORT: int = 8002
+    MCP_RAG_PORT: int = 8003
+
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")
 
 
