@@ -73,8 +73,12 @@ class MockLLMProvider:
     """Mock 实现，固定返回美妆内容，不调真实 LLM。"""
 
     async def plan_topics(
-        self, topic_direction: str, target_audience: str
+        self,
+        topic_direction: str,
+        target_audience: str,
+        references: list[str] | None = None,
     ) -> list[str]:
+        # references 参数与真实 Provider 签名保持一致（mock 下不使用）
         return [
             "秋冬敏感肌保湿精华推荐｜成分党必看的挑选指南",
             "平价彩妆好物清单｜学生党必看",
@@ -84,8 +88,12 @@ class MockLLMProvider:
         ]
 
     async def write_draft(
-        self, selected_topic: str, review_feedback: str = ""
+        self,
+        selected_topic: str,
+        review_feedback: str = "",
+        references: list[str] | None = None,
     ) -> str:
+        # references 参数与真实 Provider 签名保持一致（mock 下不使用）
         prefix = ""
         if review_feedback and review_feedback != "APPROVE":
             prefix = "> 【根据意见已修改】\n\n"

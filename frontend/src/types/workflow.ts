@@ -33,14 +33,42 @@ export type InterruptInfo =
   }
   | null;
 
-/** POST /workflow/start 响应 */
-export interface StartResponse {
+/** done 事件携带的收尾数据（对齐后端 _stream_graph_events 的 done payload） */
+export interface StreamDoneData {
   thread_id: string;
   status: string;
-  generated_topics: string[];
   message: string;
+  is_completed: boolean;
+  next_nodes: string[];
+  result: WorkflowResult | null;
   interrupt_info: InterruptInfo;
+  values: Partial<AgentState>;
 }
+
+/** SSE 流式事件（POST /workflow/stream/*），格式: {"type": "...", "data": {...}} */
+export type StreamEvent =
+  | { type: "init"; data: { thread_id: string } }
+  | { type: "token"; data: { node: string; content: string } }
+  | { type: "node_update"; data: { node: string; status: string } }
+  | { type: "interrupt"; data: { interrupt_info: InterruptInfo } }
+  | { type: "done"; data: StreamDoneData }
+  | { type: "error"; data: { message: string } };
+
+/** 节点进度条目（node_update 事件累积） */
+export interface NodeProgress {
+  node: string;
+  status: string;
+}
+
+/** graph 节点名 → 中文进度文案 */
+export const NODE_LABELS: Record<string, string> = {
+  plan_topics: "生成选题",
+  human_selection: "等待选择选题",
+  write_draft: "撰写文章",
+  human_review: "等待审核",
+  extract_visuals: "提炼视觉要点",
+  generate_images: "生成配图",
+};
 
 /** GET /workflow/state/{thread_id} 响应 */
 export interface StateResponse {
@@ -63,17 +91,6 @@ export interface WorkflowResult {
   article_content: string;
   visual_points: string[];
   image_urls: string[];
-}
-
-/** POST /workflow/resume 响应 */
-export interface ResumeResponse {
-  thread_id: string;
-  status: string;
-  message: string;
-  next_nodes: string[];
-  is_completed: boolean;
-  result: WorkflowResult | null;
-  interrupt_info: InterruptInfo;
 }
 
 /** localStorage 持久化的任务摘要（现仅存当前选中 thread_id） */

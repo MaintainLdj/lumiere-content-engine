@@ -23,14 +23,36 @@ def system_prompt() -> str:
     return _SYSTEM
 
 
-def plan_topics_prompt(topic_direction: str, target_audience: str) -> list[dict]:
+def _build_reference_block(references: list[str] | None) -> str:
+    """把知识库检索到的参考片段拼接成 prompt 注入段落。
+
+    references 为空时返回空字符串，prompt 保持原样 ——
+    这样 RAG 未启用 / 检索无结果 / 检索失败降级时，生成的 prompt 与之前完全一致。
+    """
+    if not references:
+        return ""
+    ref_lines = "\n".join(f"- {r}" for r in references)
+    return (
+        f"\n【知识库参考】以下是检索到的相关内容片段，"
+        f"可借鉴角度、结构与表达，但禁止抄袭原文：\n{ref_lines}\n"
+    )
+
+
+def plan_topics_prompt(
+    topic_direction: str,
+    target_audience: str,
+    references: list[str] | None = None,
+) -> list[dict]:
+    # RAG：把知识库检索到的参考选题/文章注入 prompt（无检索结果时为空段）
+    ref_block = _build_reference_block(references)
     return [
         {"role": "system", "content": _SYSTEM},
         {
             "role": "user",
             "content": (
                 f"目标受众：{target_audience}\n"
-                f"内容方向：{topic_direction}\n\n"
+                f"内容方向：{topic_direction}\n"
+                f"{ref_block}\n"
                 "请生成 5 个美妆选题，要求：\n"
                 "1. 标题 ≤ 25 字，带数字/疑问/对比/场景感\n"
                 "2. 贴合目标受众痛点\n"
@@ -43,7 +65,9 @@ def plan_topics_prompt(topic_direction: str, target_audience: str) -> list[dict]
 
 
 def write_draft_prompt(
-    selected_topic: str, review_feedback: str = ""
+    selected_topic: str,
+    review_feedback: str = "",
+    references: list[str] | None = None,
 ) -> list[dict]:
     revise = ""
     if review_feedback and review_feedback != "APPROVE":
@@ -53,12 +77,16 @@ def write_draft_prompt(
             "> 【根据意见已修改】\n"
         )
 
+    # RAG：把知识库检索到的范文片段注入 prompt（无检索结果时为空段）
+    ref_block = _build_reference_block(references)
+
     return [
         {"role": "system", "content": _SYSTEM},
         {
             "role": "user",
             "content": (
                 f"选题：{selected_topic}\n"
+                f"{ref_block}\n"
                 "请撰写一篇美妆长文，要求：\n"
                 "1. Markdown 格式，含 # 大标题、## 章节、### 小节\n"
                 "2. 1500-2500 字，适合微信公众号\n"

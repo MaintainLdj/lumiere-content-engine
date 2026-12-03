@@ -78,9 +78,14 @@ class AnthropicCompatibleProvider:
         self._chat = _build_chat()
 
     async def plan_topics(
-        self, topic_direction: str, target_audience: str
+        self,
+        topic_direction: str,
+        target_audience: str,
+        references: list[str] | None = None,
     ) -> list[str]:
-        messages = plan_topics_prompt(topic_direction, target_audience)
+        # references 是 RAG 检索到的参考片段，透传给 prompt 组装函数
+        messages = plan_topics_prompt(
+            topic_direction, target_audience, references)
         try:
             resp = await self._chat.ainvoke(messages)
         except Exception as exc:
@@ -88,9 +93,14 @@ class AnthropicCompatibleProvider:
         return _extract_json_array(resp.content)
 
     async def write_draft(
-        self, selected_topic: str, review_feedback: str = ""
+        self,
+        selected_topic: str,
+        review_feedback: str = "",
+        references: list[str] | None = None,
     ) -> str:
-        messages = write_draft_prompt(selected_topic, review_feedback)
+        # references 是 RAG 检索到的范文片段，透传给 prompt 组装函数
+        messages = write_draft_prompt(
+            selected_topic, review_feedback, references)
         try:
             resp = await self._chat.ainvoke(messages)
         except Exception as exc:

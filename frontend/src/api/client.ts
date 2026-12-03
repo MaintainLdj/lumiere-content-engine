@@ -1,9 +1,8 @@
 import type {
   DeleteTaskResponse,
   ResumeRequest,
-  ResumeResponse,
-  StartResponse,
   StateResponse,
+  StreamEvent,
   TaskListResponse,
 } from "../types/workflow";
 
@@ -11,6 +10,9 @@ const API_BASE = import.meta.env.VITE_API_BASE || "http://localhost:8000";
 
 /** fetch 默认超时 180 秒，覆盖最长的图片生成（60-90s） */
 const DEFAULT_TIMEOUT_MS = 180_000;
+
+/** SSE 事件回调：收到后端一条事件就调一次 */
+export type StreamEventHandler = (event: StreamEvent) => void;
 
 /**
  * 带超时的 fetch 封装。
@@ -37,6 +39,70 @@ async function fetchWithTimeout(
   }
 }
 
+/**
+ * 解析单条 SSE 消息（可能多行 data:），返回 StreamEvent 或 null。
+ * 多行 data: 按标准 SSE 语义用换行拼接后再 JSON.parse。
+ */
+function parseSSEMessage(message: string): StreamEvent | null {
+  const dataLines = message
+    .split("\n")
+    .filter((line) => line.startsWith("data: "))
+    .map((line) => line.slice(6));
+  if (dataLines.length === 0) return null;
+  try {
+    return JSON.parse(dataLines.join("\n")) as StreamEvent;
+  } catch {
+    return null; // 非法 JSON 丢弃，不让坏帧打断整条流
+  }
+}
+
+/**
+ * 消费 SSE 响应流，逐事件回调 onEvent。
+ * POST 请求无法用 EventSource，必须手动读 ReadableStream：
+ * - TextDecoder(stream:true) 处理跨 chunk 的不完整多字节字符
+ * - 按 \n\n 分割消息，最后一段可能不完整，留在 buffer 下一轮拼接
+ */
+async function consumeSSE(
+  resp: Response,
+  onEvent: StreamEventHandler
+): Promise<void> {
+  if (!resp.ok) {
+    // 开流前的 HTTP 错误（如 resume 参数校验 400）
+    let detail = `${resp.status} ${resp.statusText}`;
+    try {
+      const body = await resp.json();
+      if (body.detail) detail = body.detail;
+    } catch {
+      // 非 JSON 错误体，用默认 status text
+    }
+    throw new Error(detail);
+  }
+  if (!resp.body) {
+    throw new Error("响应不含可读流");
+  }
+  const reader = resp.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = "";
+  try {
+    for (; ;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+      const messages = buffer.split("\n\n");
+      buffer = messages.pop() || ""; // 保留不完整的消息
+      for (const message of messages) {
+        const event = parseSSEMessage(message);
+        if (event) onEvent(event);
+      }
+    }
+    // 流结束后处理残留的最后一条消息
+    const tail = parseSSEMessage(buffer);
+    if (tail) onEvent(tail);
+  } finally {
+    reader.releaseLock();
+  }
+}
+
 /** 统一的 JSON 请求 + 错误处理 */
 async function request<T>(
   path: string,
@@ -58,12 +124,22 @@ async function request<T>(
 }
 
 export const workflowApi = {
-  /** 发起新任务 */
-  start(topic_direction: string, target_audience = "skincare"): Promise<StartResponse> {
-    return request<StartResponse>("/api/v1/workflow/start", {
+  /**
+   * 流式发起新任务（SSE）。
+   * 注意：不用 fetchWithTimeout（180s 超时会招断长流），
+   * 流的生命周期由 done/error 事件与异常抛出自然终止。
+   */
+  async streamStart(
+    topic_direction: string,
+    target_audience: string,
+    onEvent: StreamEventHandler
+  ): Promise<void> {
+    const resp = await fetch(`${API_BASE}/api/v1/workflow/stream/start`, {
       method: "POST",
+      headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ topic_direction, target_audience }),
     });
+    await consumeSSE(resp, onEvent);
   },
 
   /** 拉取任务当前状态 */
@@ -73,12 +149,21 @@ export const workflowApi = {
     });
   },
 
-  /** 回灌用户决策（选题/通过/驳回） */
-  resume(thread_id: string, body: ResumeRequest): Promise<ResumeResponse> {
-    return request<ResumeResponse>(`/api/v1/workflow/resume/${thread_id}`, {
-      method: "POST",
-      body: JSON.stringify(body),
-    });
+  /** 流式恢复工作流（SSE）：选题/审核后继续，事件逐条回调 */
+  async streamResume(
+    thread_id: string,
+    body: ResumeRequest,
+    onEvent: StreamEventHandler
+  ): Promise<void> {
+    const resp = await fetch(
+      `${API_BASE}/api/v1/workflow/stream/resume/${thread_id}`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+      }
+    );
+    await consumeSSE(resp, onEvent);
   },
 
   /** 历史任务列表（后端数据库，按更新时间倒序） */

@@ -6,6 +6,7 @@ import { TopicSelector } from "./TopicSelector";
 import { DraftReviewer } from "./DraftReviewer";
 import { ResultViewer } from "./ResultViewer";
 import { LoadingWorkspace } from "./LoadingWorkspace";
+import { StreamingWorkspace } from "./StreamingWorkspace";
 import { STATUS_TO_GROUP } from "../../types/workflow";
 
 /**
@@ -72,32 +73,38 @@ export function MainWorkspace() {
   const isResumePending = resumeMutation.isPending;
   const resumeAction = resumeMutation.variables?.action;
 
-  // 1. mutation pending 时显示 loading（乐观态）
+  // 1. mutation pending 时显示流式工作区（token 实时渲染 + 节点进度）
   if (isResumePending) {
     if (resumeAction === "select_topic") {
       return (
-        <LoadingWorkspace
+        <StreamingWorkspace
           title="GLM-5.2 正在撰写草稿…"
           subtitle="根据选题生成小红书正文"
-          expectedSeconds="30-60 秒"
+          expectedSeconds="预计 30-60 秒"
+          streamingText={resumeMutation.streamingText}
+          nodeProgress={resumeMutation.nodeProgress}
         />
       );
     }
     if (resumeAction === "approve") {
       return (
-        <LoadingWorkspace
+        <StreamingWorkspace
           title="Seedream 正在生成配图…"
           subtitle="根据视觉要点生成 5 张小红书竖图"
-          expectedSeconds="60-90 秒"
+          expectedSeconds="预计 60-90 秒"
+          streamingText={resumeMutation.streamingText}
+          nodeProgress={resumeMutation.nodeProgress}
         />
       );
     }
     if (resumeAction === "reject") {
       return (
-        <LoadingWorkspace
+        <StreamingWorkspace
           title="GLM-5.2 正在根据修改意见重写…"
           subtitle={`第 ${task.review_count + 2} 版草稿生成中`}
-          expectedSeconds="30-60 秒"
+          expectedSeconds="预计 30-60 秒"
+          streamingText={resumeMutation.streamingText}
+          nodeProgress={resumeMutation.nodeProgress}
         />
       );
     }
